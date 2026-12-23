@@ -1,0 +1,29 @@
+# Külső figyelő: ha a honlap nem elérhető, ez a futás elbukik, és a GitHub levelet küld a tulajdonosnak.
+name: Honlap figyelő
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+permissions:
+  actions: read
+jobs:
+  ellenorzes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Elérhető a honlap?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -sS -m 25 -o oldal.html -w '%{http_code}' "https://vilagokhangjai.hu/gyik?figyelo=$RANDOM" || true)
+            if [ "$code" = 200 ] && grep -q 'Világok Hangjai' oldal.html; then echo "Rendben ($i. próba)"; exit 0; fi
+            echo "$i. próba sikertelen, válasz: ${code:-nincs}"
+            [ "$i" = 3 ] || sleep 45
+          done
+          # Hosszabb leállásnál se jöjjön negyedóránként levél: 3 órán belül egy elég.
+          since=$(date -u -d '3 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          recent=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/figyelo.yml/runs?status=failure&created=%3E%3D$since" -q .total_count || echo 0)
+          if [ "${recent:-0}" -gt 0 ]; then echo "::warning::A honlap továbbra sem elérhető, már ment róla levél."; exit 0; fi
+          echo "::error::A vilagokhangjai.hu nem elérhető."
+          exit 1
